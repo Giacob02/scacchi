@@ -1,0 +1,62 @@
+<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Repertorio di aperture</title>
+<style>
+:root{--bg:#eef0ec;--ink:#1d2b24;--l:#e4dcc6;--d:#4f7a62;--hi:#d9a62e;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#17201c;--ink:#e6ebe4}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{display:flex;flex-wrap:wrap;gap:20px;justify-content:center}h1{font:600 1.5rem Georgia,serif;text-align:center;margin:0 0 12px}
+#wrap{display:flex;gap:8px;--s:min(calc(100vw - 58px),520px)}
+#bar{width:18px;height:var(--s);background:#222;display:flex;flex-direction:column-reverse;border:1px solid #888}#fill{background:#fff;height:50%;transition:height .3s}
+#bar.flip{flex-direction:column}
+#board{display:grid;grid-template:repeat(8,1fr)/repeat(8,1fr);width:var(--s);height:var(--s)}
+#board button{border:0;padding:0;background:var(--l);font-size:calc(var(--s)/10);line-height:1;cursor:pointer}
+#board button.d{background:var(--d)}#board button.sel,#board button.last{box-shadow:inset 0 0 0 4px var(--hi)}#board button.to{box-shadow:inset 0 0 0 4px #c0533a}
+.w{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000}.b{color:#111}
+aside{width:min(100%,340px)}select,aside>button{font:inherit;padding:6px 10px;margin:0 4px 8px 0}select{width:100%}
+#score{font:600 2rem Georgia,serif}#moves span{cursor:pointer;padding:1px 4px;display:inline-block}#moves .on{background:var(--hi);color:#111}
+</style>
+<h1>Repertorio di aperture</h1>
+<main><div id="wrap"><div id="bar"><div id="fill"></div></div><div id="board"></div></div>
+<aside><select id="sel" aria-label="Scegli la variante"></select>
+<button id="prev">Indietro</button><button id="next">Avanti</button><button id="flip">Ruota</button>
+<div id="score"></div><div id="info" aria-live="polite"></div><p id="moves"></p></aside></main>
+<script type="module">
+import {Chess} from './chess.js';import {LINES,EVALS} from './data.js';
+const $=id=>document.getElementById(id),P={k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
+let line=LINES[0],hist=[],ply=0,flip=false,sel=null,game=new Chess();
+LINES.forEach((l,i)=>$('sel').add(new Option(l.a+': '+l.v,i)));
+let engine,busy=false,want=null,cur=null,score=null;
+try{engine=new Worker('stockfish.js');
+engine.onerror=()=>{$('info').textContent='Motore non caricato: apri l’app tramite un server web.';};
+engine.onmessage=e=>{const x=e.data,m=x.match(/depth (\d+).*score (cp|mate) (-?\d+)/);
+ if(m&&!/bound/.test(x)&&cur===game.fen()){score=[m[2],(game.turn()=='w'?1:-1)*m[3]];show(score,'Stockfish dal vivo, profondità '+m[1]);}
+ if(x.startsWith('bestmove')){busy=false;go();}};
+engine.postMessage('uci');}catch(e){}
+function go(){if(!engine||busy||!want)return;cur=want;want=null;busy=true;engine.postMessage('position fen '+cur);engine.postMessage('go depth 18');}
+function show([t,v],note){let pct,txt;
+ if(t=='mate'){const white=v>0||(v==0&&game.turn()=='b');pct=white?100:0;txt=v?'M'+Math.abs(v):'Matto';}
+ else{pct=50+50*(2/(1+Math.exp(-0.00368208*v))-1);txt=(v>0?'+':'')+(v/100).toFixed(2);}
+ $('fill').style.height=pct+'%';$('score').textContent=txt;$('info').textContent=note;}
+function render(){game=new Chess();hist.slice(0,ply).forEach(m=>game.move(m));
+ const last=game.history({verbose:true}).at(-1),to=sel?game.moves({square:sel,verbose:true}).map(m=>m.to):[];
+ $('board').replaceChildren();
+ for(let i=0;i<64;i++){const n=flip?63-i:i,f=n%8,r=8-(n>>3),s='abcdefgh'[f]+r,p=game.get(s),b=document.createElement('button');
+  b.className=[(f+r)%2?'d':'',s==sel?'sel':'',to.includes(s)?'to':'',last&&(s==last.from||s==last.to)?'last':''].join(' ');
+  b.setAttribute('aria-label',s);if(p){const sp=document.createElement('span');sp.className=p.color;sp.textContent=P[p.type]+'\uFE0E';b.append(sp);}
+  b.onclick=()=>click(s,to);$('board').append(b);}
+ $('bar').classList.toggle('flip',flip);
+ $('moves').replaceChildren(...hist.map((m,i)=>{const e=document.createElement('span');e.textContent=(i%2?'':i/2+1+'. ')+m;if(i==ply-1)e.className='on';e.onclick=()=>{ply=i+1;sel=null;render();};return e;}));
+ want=null;cur=null;if(busy)engine.postMessage('stop');
+ const fen=game.fen();
+ if(EVALS[fen])show(EVALS[fen],'Linea di repertorio, profondità 15');
+ else if(game.isGameOver()){show(game.isCheckmate()?['mate',0]:['cp',0],'Partita finita');}
+ else{$('score').textContent='…';$('info').textContent='Fuori repertorio: analisi in corso';want=fen;go();}}
+function click(s,to){if(sel&&to.includes(s)){const m=game.move({from:sel,to:s,promotion:'q'});if(hist[ply]!==m.san)hist=[...hist.slice(0,ply),m.san];ply++;sel=null;}
+ else sel=game.get(s)?.color==game.turn()?s:null;render();}
+function load(){line=LINES[$('sel').value];hist=[...line.m];ply=0;sel=null;render();}
+$('sel').onchange=load;
+$('prev').onclick=()=>{if(ply){ply--;sel=null;render();}};
+$('next').onclick=()=>{if(ply<hist.length){ply++;sel=null;render();}};
+$('flip').onclick=()=>{flip=!flip;render();};
+addEventListener('keydown',e=>{if(e.key=='ArrowLeft')$('prev').click();if(e.key=='ArrowRight')$('next').click();});
+load();
+</script></html>
